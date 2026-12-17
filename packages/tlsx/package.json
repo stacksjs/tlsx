@@ -58,8 +58,8 @@
     "typecheck": "bun --bun tsc --noEmit"
   },
   "devDependencies": {
-    "bunfig": "^0.15.6",
-    "typescript": "^7.0.2"
+    "bunfig": "^0.15.21",
+    "typescript": "^7.1.2"
   },
   "simple-git-hooks": {
     "pre-commit": "bun lint-staged"
@@ -68,6 +68,6 @@
     "*.{js,ts}": "bunx pickier . --fix"
   },
   "dependencies": {
-    "@stacksjs/clapp": "^0.2.0"
+    "@stacksjs/clapp": "^0.2.17"
   }
 }
