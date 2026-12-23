@@ -177,8 +177,15 @@ In addition to local, self-signed development certificates, `tlsx` ships a depen
 - **`dns-01`** — required for wildcard certificates (`*.example.com`). The
 
   client publishes a `_acme-challenge.<host>` TXT record via a `DnsProvider`
-  (a built-in **Porkbun** provider is included; the interface is open for
-  Route53/others). Set `PORKBUN_API_KEY` and `PORKBUN_SECRET_KEY`.
+  (**Porkbun** and **Cloudflare** are built in; the interface is open for
+  Route53/others). Publish it where the domain's nameservers are, which need
+  not be its registrar:
+
+  - Porkbun (the default): set `PORKBUN_API_KEY` and `PORKBUN_SECRET_KEY`.
+  - Cloudflare: set `CLOUDFLARE_API_TOKEN`, a token with `Zone / DNS / Edit` on
+    the zone, and pass `--dns-provider cloudflare` (CLI) or
+    `new CloudflareDnsProvider()` (library). Set `CLOUDFLARE_ZONE_ID` too if the
+    token cannot look its zone up by name.
 
 - **`http-01`** — for non-wildcard domains. The client registers the challenge
 
@@ -225,6 +232,10 @@ and the certificate's expiry `Date`.
 # Issue a wildcard cert via DNS-01 (Porkbun), production
 PORKBUN_API_KEY=... PORKBUN_SECRET_KEY=... \
   tlsx acme:issue --domains "example.com,_.example.com" --method dns-01 --dir ./certs --prod
+
+# The same for a zone on Cloudflare (acme:renew takes --dns-provider too)
+CLOUDFLARE_API_TOKEN=... \
+  tlsx acme:issue --domains "*.example.com" --method dns-01 --dns-provider cloudflare --dir ./certs --prod
 
 # Issue a single-domain cert via HTTP-01 (needs a webserver on :80), staging
 tlsx acme:issue --domains example.com --method http-01 --dir ./certs

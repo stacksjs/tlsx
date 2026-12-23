@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { CLI } from '@stacksjs/clapp'
-import { FileHttp01Store, obtainCertificate, PorkbunDnsProvider } from '../src/acme'
+import { createDnsProvider, FileHttp01Store, obtainCertificate } from '../src/acme'
 import type { CAExportFormat, TrustPlatform } from '../src/certificate'
 import { addCertToSystemTrustStoreAndSaveCert, cleanupTrustStore, createRootCA, exportCA, generateCertificate, installCA, removeCertFromSystemTrustStore, TRUST_PLATFORMS, trustInstructions, uninstallCA } from '../src/certificate'
 import { validateCertificate, willCertExpireSoon } from '../src/certificate/validation'
@@ -533,7 +533,7 @@ cli
   .option('--dir <directory>', 'Output directory for <domain>.crt / <domain>.key', { default: process.cwd() })
   .option('--cert-name <name>', 'Basename to write as, instead of the first --domains entry. Use this when the certificate must land on a specific file (e.g. one an existing service already reads).')
   .option('--email <email>', 'Contact email for the ACME account')
-  .option('--dns-provider <provider>', 'DNS provider for dns-01 (currently: porkbun)', { default: 'porkbun' })
+  .option('--dns-provider <provider>', 'DNS provider for dns-01 (porkbun, cloudflare)', { default: 'porkbun' })
   .option('--webroot <dir>', 'http-01: write challenge files to this dir (served by an existing webserver at /.well-known/acme-challenge/) instead of running a listener')
   .option('--account-key <path>', 'ACME account key (PEM) to reuse; created + saved if absent. Default: <dir>/acme-account.key')
   .option('--prod', 'Use Let\'s Encrypt production (default: staging)', { default: false })
@@ -556,12 +556,8 @@ cli
 
     let dnsProvider
     if (method === 'dns-01') {
-      if ((opts.dnsProvider ?? 'porkbun') !== 'porkbun') {
-        log.error(`Unsupported dns-provider: ${opts.dnsProvider}. Only "porkbun" is built in.`)
-        process.exit(1)
-      }
       try {
-        dnsProvider = new PorkbunDnsProvider()
+        dnsProvider = createDnsProvider(opts.dnsProvider)
       }
       catch (err) {
         log.error(`${err}`)
@@ -633,6 +629,7 @@ cli
   .option('--dir <directory>', 'Directory holding <domain>.crt / <domain>.key', { default: process.cwd() })
   .option('--days <days>', 'Renew if expiring within this many days', { default: 30 })
   .option('--method <method>', 'Challenge method: dns-01 or http-01', { default: 'dns-01' })
+  .option('--dns-provider <provider>', 'DNS provider for dns-01 (porkbun, cloudflare)', { default: 'porkbun' })
   .option('--webroot <dir>', 'http-01: write challenge files to this dir (served by an existing webserver) instead of running a listener')
   .option('--email <email>', 'Contact email for the ACME account')
   .option('--account-key <path>', 'Reuse an existing ACME account key (PEM)')
@@ -641,7 +638,7 @@ cli
   .usage('tlsx acme:renew --dir ./certs --days 30')
   .example('tlsx acme:renew --dir ./certs --days 30 --prod')
   .example('tlsx acme:renew --dir /etc/certs --method http-01 --webroot /var/www/acme-challenge --prod')
-  .action(async (options?: { domains?: string, dir?: string, days?: string | number, method?: string, webroot?: string, email?: string, accountKey?: string, prod?: boolean, verbose?: boolean }) => {
+  .action(async (options?: { domains?: string, dir?: string, days?: string | number, method?: string, dnsProvider?: string, webroot?: string, email?: string, accountKey?: string, prod?: boolean, verbose?: boolean }) => {
     const opts = options || {}
     const outDir = opts.dir ?? process.cwd()
     const days = Number(opts.days) || 30
@@ -668,7 +665,7 @@ cli
     let dnsProvider
     if (method === 'dns-01') {
       try {
-        dnsProvider = new PorkbunDnsProvider()
+        dnsProvider = createDnsProvider(opts.dnsProvider)
       }
       catch (err) {
         log.error(`${err}`)

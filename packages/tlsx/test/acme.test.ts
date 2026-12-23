@@ -12,7 +12,7 @@ import {
   splitPemChain,
 } from '../src/acme/client'
 import { buildCsr, buildCsrBase64url } from '../src/acme/csr'
-import { PorkbunDnsProvider, splitApexAndSubdomain } from '../src/acme/dns'
+import { CloudflareDnsProvider, createDnsProvider, PorkbunDnsProvider, splitApexAndSubdomain } from '../src/acme/dns'
 import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout } from '../src/acme/fetch'
 import { FileHttp01Store, Http01Store } from '../src/acme/http01'
 import { obtainCertificate } from '../src/acme/index'
@@ -189,6 +189,108 @@ describe('acme/dns helpers', () => {
     finally {
       if (prev.k) process.env.PORKBUN_API_KEY = prev.k
       if (prev.s) process.env.PORKBUN_SECRET_KEY = prev.s
+    }
+  })
+})
+
+describe('acme/dns Cloudflare', () => {
+  const name = '_acme-challenge.example.com'
+
+  /** Cloudflare's API in memory: zones by name, and the TXT records written. */
+  async function withCloudflare(
+    run: (baseUrl: string, api: { records: Array<{ id: string, name: string, content: string }>, calls: string[], tokens: Set<string | null> }) => Promise<void>,
+  ): Promise<void> {
+    const api = { records: [] as Array<{ id: string, name: string, content: string }>, calls: [] as string[], tokens: new Set<string | null>() }
+    let nextId = 1
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url)
+        api.calls.push(`${request.method} ${url.pathname}${url.search}`)
+        api.tokens.add(request.headers.get('authorization'))
+        const ok = (result: unknown) => Response.json({ success: true, errors: [], result })
+        if (url.pathname === '/zones')
+          return ok(url.searchParams.get('name') === 'example.com' ? [{ id: 'zone1' }] : [])
+        if (request.method === 'POST') {
+          const body = await request.json() as { name: string, content: string }
+          if (api.records.some(record => record.name === body.name && record.content === body.content))
+            return Response.json({ success: false, errors: [{ code: 81058, message: 'An identical record already exists.' }] }, { status: 400 })
+          api.records.push({ id: `r${nextId++}`, name: body.name, content: body.content })
+          return ok({})
+        }
+        if (request.method === 'DELETE') {
+          const id = url.pathname.split('/').pop()
+          api.records = api.records.filter(record => record.id !== id)
+          return ok({})
+        }
+        return ok(api.records.filter(record => record.name === url.searchParams.get('name')))
+      },
+    })
+    try {
+      await run(`http://localhost:${server.port}`, api)
+    }
+    finally {
+      server.stop(true)
+    }
+  }
+
+  it('publishes the challenge in the zone and removes only its own record', async () => {
+    await withCloudflare(async (baseUrl, api) => {
+      const provider = new CloudflareDnsProvider({ apiToken: 'token', baseUrl })
+      await provider.setTxt(name, 'digest-one')
+      await provider.setTxt(name, 'digest-two')
+      expect(api.records.map(record => record.content)).toEqual(['"digest-one"', '"digest-two"'])
+
+      await provider.removeTxt(name, 'digest-one')
+      expect(api.records.map(record => record.content)).toEqual(['"digest-two"'])
+      expect([...api.tokens]).toEqual(['Bearer token'])
+    })
+  })
+
+  it('accepts a record that is already there, and one that is already gone', async () => {
+    await withCloudflare(async (baseUrl, api) => {
+      const provider = new CloudflareDnsProvider({ apiToken: 'token', baseUrl })
+      await provider.setTxt(name, 'digest')
+      await provider.setTxt(name, 'digest')
+      expect(api.records).toHaveLength(1)
+      await provider.removeTxt(name, 'digest')
+      await provider.removeTxt(name, 'digest')
+      expect(api.records).toHaveLength(0)
+    })
+  })
+
+  it('finds the zone above a deeper name, and skips the lookup when given its id', async () => {
+    await withCloudflare(async (baseUrl, api) => {
+      await new CloudflareDnsProvider({ apiToken: 'token', baseUrl }).setTxt('_acme-challenge.app.example.com', 'digest')
+      expect(api.calls).toEqual(['GET /zones?name=app.example.com', 'GET /zones?name=example.com', 'POST /zones/zone1/dns_records'])
+
+      api.calls.length = 0
+      await new CloudflareDnsProvider({ apiToken: 'token', zoneId: 'given', baseUrl }).setTxt(name, 'digest')
+      expect(api.calls).toEqual(['POST /zones/given/dns_records'])
+    })
+  })
+
+  it('says what is wrong when the token cannot see the zone', async () => {
+    await withCloudflare(async (baseUrl) => {
+      const provider = new CloudflareDnsProvider({ apiToken: 'token', baseUrl })
+      await expect(provider.setTxt('_acme-challenge.other.org', 'digest')).rejects.toThrow('No Cloudflare zone found')
+    })
+  })
+
+  it('createDnsProvider builds the named provider and refuses an unknown one', () => {
+    const previous = process.env.CLOUDFLARE_API_TOKEN
+    try {
+      process.env.CLOUDFLARE_API_TOKEN = 'token'
+      expect(createDnsProvider('cloudflare')).toBeInstanceOf(CloudflareDnsProvider)
+      delete process.env.CLOUDFLARE_API_TOKEN
+      expect(() => createDnsProvider('cloudflare')).toThrow('CLOUDFLARE_API_TOKEN')
+      expect(() => createDnsProvider('route53')).toThrow('Built in: porkbun, cloudflare')
+    }
+    finally {
+      if (previous === undefined)
+        delete process.env.CLOUDFLARE_API_TOKEN
+      else
+        process.env.CLOUDFLARE_API_TOKEN = previous
     }
   })
 })

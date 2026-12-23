@@ -176,3 +176,121 @@ export class PorkbunDnsProvider implements DnsProvider {
     }
   }
 }
+
+interface CloudflareResponse<T> {
+  success?: boolean
+  errors?: Array<{ code?: number, message?: string }>
+  result?: T
+}
+
+interface CloudflareTxtRecord {
+  id: string
+  name: string
+  content: string
+}
+
+/** Cloudflare's codes for "this exact record is already there". */
+const CLOUDFLARE_RECORD_EXISTS_CODES = [81057, 81058]
+
+class CloudflareApiError extends Error {
+  constructor(message: string, readonly codes: number[]) {
+    super(message)
+  }
+}
+
+/**
+ * Cloudflare DNS provider for the dns-01 challenge.
+ *
+ * The token comes from the constructor or `CLOUDFLARE_API_TOKEN`, and needs
+ * only `Zone / DNS / Edit` on the zone. The zone is looked up by name; set
+ * `zoneId` (or `CLOUDFLARE_ZONE_ID`) for a token that may not list zones.
+ */
+export class CloudflareDnsProvider implements DnsProvider {
+  private readonly apiToken: string
+  private readonly zoneId: string | undefined
+  private readonly baseUrl: string
+  private readonly requestTimeoutMs: number
+
+  constructor(credentials?: { apiToken?: string, zoneId?: string, baseUrl?: string, requestTimeoutMs?: number }) {
+    const apiToken = credentials?.apiToken ?? process.env.CLOUDFLARE_API_TOKEN
+    if (!apiToken)
+      throw new Error('Cloudflare credentials missing: set CLOUDFLARE_API_TOKEN (or pass apiToken in)')
+
+    this.apiToken = apiToken
+    this.zoneId = (credentials?.zoneId ?? process.env.CLOUDFLARE_ZONE_ID) || undefined
+    this.baseUrl = credentials?.baseUrl ?? 'https://api.cloudflare.com/client/v4'
+    this.requestTimeoutMs = credentials?.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  }
+
+  private async request<T>(method: string, path: string, body?: Record<string, unknown>): Promise<T | undefined> {
+    const res = await fetchWithTimeout(`${this.baseUrl}${path}`, {
+      method,
+      headers: { 'authorization': `Bearer ${this.apiToken}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }, this.requestTimeoutMs)
+    const json = await res.json().catch(() => ({})) as CloudflareResponse<T>
+    if (!res.ok || !json.success) {
+      const errors = json.errors ?? []
+      const reason = errors.map(error => error.message).filter(Boolean).join(', ') || `HTTP ${res.status}`
+      throw new CloudflareApiError(`Cloudflare API ${method} ${path} failed: ${reason}`, errors.map(error => error.code ?? 0))
+    }
+
+    return json.result
+  }
+
+  /** The id of the zone holding `name`: the longest parent domain this token can see. */
+  private async resolveZoneId(name: string): Promise<string> {
+    if (this.zoneId)
+      return this.zoneId
+
+    const labels = name.split('.')
+    for (let start = 0; start <= labels.length - 2; start++) {
+      const candidate = labels.slice(start).join('.')
+      // Underscore labels (`_acme-challenge`) are record names, never zones.
+      if (candidate.startsWith('_'))
+        continue
+      const zones = await this.request<Array<{ id: string }>>('GET', `/zones?name=${encodeURIComponent(candidate)}`)
+      if (zones?.[0])
+        return zones[0].id
+    }
+
+    throw new Error(`No Cloudflare zone found for ${name}: give the token access to the zone, or set CLOUDFLARE_ZONE_ID`)
+  }
+
+  async setTxt(name: string, value: string): Promise<void> {
+    const zoneId = await this.resolveZoneId(name)
+    try {
+      await this.request('POST', `/zones/${zoneId}/dns_records`, { type: 'TXT', name, content: `"${value}"`, ttl: 60 })
+    }
+    catch (error) {
+      if (error instanceof CloudflareApiError && error.codes.some(code => CLOUDFLARE_RECORD_EXISTS_CODES.includes(code)))
+        return
+      throw error
+    }
+  }
+
+  async removeTxt(name: string, value: string): Promise<void> {
+    const zoneId = await this.resolveZoneId(name)
+    const records = await this.request<CloudflareTxtRecord[]>('GET', `/zones/${zoneId}/dns_records?type=TXT&name=${encodeURIComponent(name)}`)
+    for (const record of records ?? []) {
+      // Cloudflare returns TXT content with or without its surrounding quotes.
+      if (record.name === name && record.content.replace(/^"|"$/g, '') === value)
+        await this.request('DELETE', `/zones/${zoneId}/dns_records/${record.id}`)
+    }
+  }
+}
+
+/** The dns-01 providers built in, by the name `--dns-provider` takes. */
+export const DNS_PROVIDER_NAMES = ['porkbun', 'cloudflare'] as const
+
+/** Builds a built-in provider by name, with its credentials from the environment. */
+export function createDnsProvider(name: string = 'porkbun'): DnsProvider {
+  switch (name) {
+    case 'porkbun':
+      return new PorkbunDnsProvider()
+    case 'cloudflare':
+      return new CloudflareDnsProvider()
+    default:
+      throw new Error(`Unsupported dns-provider: ${name}. Built in: ${DNS_PROVIDER_NAMES.join(', ')}.`)
+  }
+}
