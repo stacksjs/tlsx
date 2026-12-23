@@ -1,5 +1,29 @@
 # Changelog
 
+[Compare changes](https://github.com/stacksjs/tlsx/compare/v0.13.19...v0.13.20)
+
+## ✨ Features
+
+- **acme**: answer dns-01 challenges at Cloudflare ([3a2ec19](https://github.com/stacksjs/tlsx/commit/3a2ec19)) _(by Chris <chrisbreuer93@gmail.com>)_
+
+## 📝 Documentation
+
+- the Linux trust store, CA export and the iOS second step ([1adad91](https://github.com/stacksjs/tlsx/commit/1adad91)) _(by Chris <chrisbreuer93@gmail.com>)_
+
+## 💚 Continuous Integration
+
+- name the Pantry publish token PANTRY_TOKEN ([feff6e7](https://github.com/stacksjs/tlsx/commit/feff6e7)) _(by Chris <chrisbreuer93@gmail.com>)_
+
+## 🔧 Chores
+
+- release v0.13.20 ([201619a](https://github.com/stacksjs/tlsx/commit/201619a)) _(by Chris <chrisbreuer93@gmail.com>)_
+- run bun-git-hooks and @stacksjs/logsmith, not the unrelated npm 'git-hooks' and 'logsmith' ([55fa540](https://github.com/stacksjs/tlsx/commit/55fa540)) _(by Chris <chrisbreuer93@gmail.com>)_
+- release through @stacksjs/bumpx, not the unrelated npm 'bumpx' ([a3c6eb2](https://github.com/stacksjs/tlsx/commit/a3c6eb2)) _(by Chris <chrisbreuer93@gmail.com>)_
+
+## Contributors
+
+- _Chris <chrisbreuer93@gmail.com>_
+
 [Compare changes](https://github.com/stacksjs/tlsx/compare/v0.13.18...v0.13.19)
 
 ## 🐛 Bug Fixes

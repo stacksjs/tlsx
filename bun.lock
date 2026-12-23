@@ -12,11 +12,11 @@
     },
     "packages/bun-plugin": {
       "name": "bun-plugin-tlsx",
-      "version": "0.13.19",
+      "version": "0.13.20",
     },
     "packages/tlsx": {
       "name": "@stacksjs/tlsx",
-      "version": "0.13.19",
+      "version": "0.13.20",
       "bin": {
         "tlsx": "./dist/bin/cli.js",
       },
